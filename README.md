@@ -101,4 +101,4 @@ Cada script lee solo de `datos/` y escribe en `datos/procesados/` y `figuras/`. 
 
 ## Uso de IA
 
-Usé Claude (Anthropic) para buscar fuentes de datos, redactar la solicitud a Sernapesca, escribir y revisar el código de los scripts y del sitio, y ordenar los textos. Las preguntas, la elección de datos, las decisiones de limpieza y la interpretación de los resultados son mías.
+Usé Claude (Anthropic) para buscar fuentes de datos, revisar el código y los errores.
