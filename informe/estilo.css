@@ -1,0 +1,54 @@
+/* Estilo del sitio del proyecto AGP3141 */
+
+body {
+  font-size: 1.05rem;
+  line-height: 1.65;
+}
+
+h2 {
+  margin-top: 3rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid #e1e0d9;
+}
+
+/* Etiqueta pequeña sobre el título de cada hallazgo */
+.etiqueta {
+  font-size: 0.78rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  font-weight: 600;
+  color: #0072B2;
+  margin-bottom: -0.4rem;
+}
+
+/* Tarjetas con cifras del resumen */
+.cifra {
+  border-left: 4px solid #0072B2;
+  background: #f5f8fc;
+  padding: 0.9rem 1rem;
+  border-radius: 4px;
+  height: 100%;
+}
+.cifra .numero {
+  font-size: 1.9rem;
+  font-weight: 700;
+  line-height: 1.1;
+  color: #0b0b0b;
+}
+.cifra .texto {
+  font-size: 0.95rem;
+  color: #3a3a38;
+  margin-top: 0.35rem;
+}
+.cifra.continente { border-left-color: #0072B2; }
+.cifra.calor { border-left-color: #D55E00; }
+.cifra.chiloe { border-left-color: #E69F00; }
+
+.nota-pie {
+  font-size: 0.9rem;
+  color: #52514e;
+}
+
+table {
+  font-size: 0.95rem;
+}

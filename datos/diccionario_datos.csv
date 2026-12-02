@@ -1,0 +1,27 @@
+tabla,variable,etiqueta,tipo,unidad,valores_validos,faltantes,descripcion
+boyas_horario_validado,fecha_hora_utc,Fecha y hora,fecha-hora,UTC,2022-11-02 a 2026-09-27,sin NA,Hora de la medición (promedio horario entregado por la API del IFOP). En el informe se pasa a hora de Chile.
+boyas_horario_validado,boya,Código de la boya,categórica,—,"ACS1, ACS16, ACS17A, ACS10A, ACS11",sin NA,Agrupación de Concesiones de Salmonicultura (ACS) donde está la boya. Es la llave para unir tablas.
+boyas_horario_validado,temp_agua_sup,Temperatura del agua en superficie,numérica,°C,4 – 22,NA,Sonda superficial. Valores fuera de rango (0; -1.7; 32.9 °C) se convierten a NA.
+boyas_horario_validado,temp_agua_prof,Temperatura del agua en profundidad,numérica,°C,4 – 22,NA,Sonda profunda.
+boyas_horario_validado,oxigeno_mgl_sup,Oxígeno disuelto en superficie,numérica,mg/L,0.01 – 20,NA,El 0 exacto es sensor sin lectura y pasa a NA.
+boyas_horario_validado,oxigeno_mgl_prof,Oxígeno disuelto en profundidad,numérica,mg/L,0.01 – 20,NA,Variable central del proyecto.
+boyas_horario_validado,oxigeno_sat_sup,Saturación de oxígeno en superficie,numérica,%,0.01 – 200,NA,Hay valores de 5.8e11 % en los brutos (falla del sensor).
+boyas_horario_validado,salinidad_sup,Salinidad en superficie,numérica,PSU,15 – 40 (1 – 40 en ACS1; ACS16 y ACS17A),NA,En la costa continental se acepta agua casi dulce porque llegan ríos.
+boyas_horario_validado,salinidad_prof,Salinidad en profundidad,numérica,PSU,15 – 40,NA,Sonda profunda.
+boyas_horario_validado,ph_sup,pH en superficie,numérica,—,6.5 – 9,NA,
+boyas_horario_validado,fluorescencia_sup,Fluorescencia en superficie,numérica,unidades del sensor IFOP,0 – 999,NA,Indicador indirecto de algas (clorofila). 1000 = sensor saturado y -1 = código de error; ambos pasan a NA.
+boyas_horario_validado,turbidez_sup,Turbidez en superficie,numérica,unidades del sensor IFOP,0 – 500,NA,-1 = código de error.
+boyas_horario_validado,temp_aire,Temperatura del aire,numérica,°C,sin rango (no se usa en el informe),NA,Estación meteorológica de la boya.
+boyas_horario_validado,viento_ms,Velocidad del viento,numérica,m/s,0 – 45,NA,
+boyas_horario_validado,precipitacion_mm,Precipitación,numérica,mm/h,0 – 50,NA,
+cruce_mensual_boya_comuna,anio,Año,entero,año,2022 – 2026,sin NA,
+cruce_mensual_boya_comuna,mes,Mes,entero,mes,1 – 12,sin NA,
+cruce_mensual_boya_comuna,comuna,Comuna de la boya,categórica,—,"Cochamó, Hualaihué, Chaitén, Puqueldón, Queilén",sin NA,"Llave para unir con Sernapesca: ACS1 → Cochamó, ACS17A → Hualaihué, ACS16 → Chaitén, ACS10A → Puqueldón, ACS11 → Queilén."
+cruce_mensual_boya_comuna,oxigeno_prof,Oxígeno profundo promedio del mes,numérica,mg/L,0.01 – 20,NA si el mes no tiene datos,Promedio de las horas válidas del mes.
+cruce_mensual_boya_comuna,pct_horas_hipoxia_prof,Horas con oxígeno profundo bajo 5 mg/L,numérica,% de las horas del mes,0 – 100,NA si no hay sonda profunda,
+cruce_mensual_boya_comuna,fluor_sup,Fluorescencia superficial mediana del mes,numérica,unidades del sensor IFOP,0 – 999,NA,Se usa la mediana porque la fluorescencia tiene picos muy altos.
+cruce_mensual_boya_comuna,mort_total,Peces muertos en el mes (todas las causas),numérica,n.º de peces,≥ 0,sin NA,Sernapesca. Las semanas que cruzan dos meses se reparten según sus días.
+cruce_mensual_boya_comuna,ambiental,Peces muertos por causa Ambiental,numérica,n.º de peces,≥ 0,sin NA,"Sernapesca. Incluye oxígeno bajo, floraciones de algas y otras causas del ambiente."
+cruce_mensual_boya_comuna,unidades,Existencias de la comuna,numérica,n.º de peces,> 0,sin NA,Peces en cultivo ese mes (Sernapesca).
+cruce_mensual_boya_comuna,tasa_ambiental,Mortalidad ambiental,numérica,% de las existencias,≥ 0,sin NA,ambiental / unidades × 100.
+cruce_mensual_boya_comuna,tasa_total,Mortalidad total,numérica,% de las existencias,≥ 0,sin NA,mort_total / unidades × 100.

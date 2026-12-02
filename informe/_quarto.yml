@@ -1,0 +1,5 @@
+# Proyecto Quarto del sitio. `quarto render informe` (desde la raíz) genera docs/index.html,
+# que es la carpeta que publica GitHub Pages.
+project:
+  type: default
+  output-dir: ../docs

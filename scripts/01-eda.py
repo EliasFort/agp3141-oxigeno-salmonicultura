@@ -194,6 +194,7 @@ for ax, (var, titulo) in zip(ejes, paneles):
     ax.plot(diario.index, diario[f"{var}_prof"], color=NARANJO, lw=1.4, label="Sonda profunda")
     ax.set_title(titulo, loc="left", fontsize=11, color=TINTA)
 ejes[0].legend(frameon=False, fontsize=9, loc="upper left", ncol=2, labelcolor=TINTA_2)
+ejes[-1].set_xlabel("Fecha (promedio de cada día)", fontsize=10, color=TINTA_2)
 fig.suptitle(f"Boya {BOYA} (Chiloé): promedios diarios. Los cortes en la línea son días sin datos.",
              x=0.01, ha="left", fontsize=12, color=TINTA)
 fig.tight_layout()

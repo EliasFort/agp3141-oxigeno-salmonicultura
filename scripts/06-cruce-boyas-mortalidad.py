@@ -16,6 +16,8 @@ Supuestos y limitaciones:
   - Las semanas que cruzan dos meses se reparten entre ambos según sus días.
   - Solo se usan meses con al menos 15 días de datos de oxígeno superficial.
   - Con 17 a 42 meses por boya, las correlaciones son exploratorias.
+  - La fluorescencia superficial (mediana mensual) se usa como indicador indirecto de
+    algas: no distingue especies nocivas de inofensivas.
 
 Requiere haber corrido 02-limpieza-boyas.py y 05-sernapesca.py. Uso: python scripts/06-cruce-boyas-mortalidad.py
 Requiere: pandas, numpy, matplotlib, scipy.
@@ -107,6 +109,7 @@ for boya, comuna in BOYA_COMUNA.items():
         "temp_sup": g.temp_agua_sup.mean(),
         "oxigeno_sup": g.oxigeno_mgl_sup.mean(),
         "oxigeno_prof": g.oxigeno_mgl_prof.mean(),
+        "fluor_sup": g.fluorescencia_sup.median(),  # mediana: la fluorescencia tiene picos muy altos
         "pct_horas_hipoxia_sup": g.oxigeno_mgl_sup.apply(pct_bajo_umbral),
         "pct_horas_hipoxia_prof": g.oxigeno_mgl_prof.apply(pct_bajo_umbral),
         "horas_con_oxigeno": g.oxigeno_mgl_sup.count(),
@@ -127,7 +130,7 @@ cruce.to_csv(PROCESADOS / "cruce_mensual_boya_comuna.csv", index=False)
 # ---------------------------------------------------------------------------
 filas = []
 for boya, g in cruce.groupby("boya"):
-    for var in ["temp_sup", "oxigeno_sup", "oxigeno_prof", "pct_horas_hipoxia_prof"]:
+    for var in ["temp_sup", "oxigeno_sup", "oxigeno_prof", "pct_horas_hipoxia_prof", "fluor_sup"]:
         for tasa in ["tasa_ambiental", "tasa_total"]:
             d = g[[var, tasa]].dropna()
             if len(d) < 6 or d[var].nunique() < 2:

@@ -1,0 +1,736 @@
+---
+title: "¿Le falta oxígeno al mar de los salmones?"
+subtitle: "Cinco boyas, tres años de mediciones y la mortalidad de salmones en Los Lagos"
+author: "Elías Fort Abufón"
+date: "2026-12-02"
+date-format: "D [de] MMMM [de] YYYY"
+lang: es
+format:
+  html:
+    toc: true
+    toc-title: "En esta página"
+    toc-location: left
+    toc-depth: 2
+    code-fold: true
+    code-summary: "Ver código"
+    code-tools:
+      source: true
+      toggle: true
+    embed-resources: true
+    html-math-method: plain
+    theme: cosmo
+    css: estilo.css
+    fig-width: 9
+    fig-height: 4.5
+    crossref:
+      fig-title: "Figura"
+      tbl-title: "Tabla"
+      fig-prefix: "figura"
+      tbl-prefix: "tabla"
+execute:
+  warning: false
+jupyter: python3
+---
+
+```{python}
+#| label: setup
+#| include: false
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import plotly.express as px
+import plotly.graph_objects as go
+import plotly.io as pio
+from plotly.subplots import make_subplots
+from IPython.display import Markdown
+
+pio.renderers.default = "notebook"  # incrusta plotly.js en el HTML (no depende de internet)
+
+RAIZ = Path("..")
+PROCESADOS = RAIZ / "datos" / "procesados"
+
+# Constantes del proyecto (se definen una sola vez)
+BOYAS = {  # código: (comuna, zona). Primero el continente, de norte a sur; luego Chiloé
+    "ACS1": ("Cochamó", "Estuario de Reloncaví"),
+    "ACS17A": ("Hualaihué", "Fiordo Comau, Hornopirén"),
+    "ACS16": ("Chaitén", "Golfo de Ancud, costa continental"),
+    "ACS10A": ("Puqueldón", "Chiloé central"),
+    "ACS11": ("Queilén", "Sur de Chiloé"),
+}
+CONTINENTE = ["ACS1", "ACS17A", "ACS16"]
+CHILOE = ["ACS10A", "ACS11"]
+COORD = {"ACS1": (-41.6034, -72.3266), "ACS17A": (-42.2872, -72.4633),
+         "ACS16": (-42.3557, -72.7814), "ACS10A": (-42.6457, -73.5394),
+         "ACS11": (-42.9221, -73.5880)}
+# Paleta Okabe-Ito (apta para daltonismo), vista en el material del curso
+COLORES = {"ACS1": "#0072B2", "ACS17A": "#D55E00", "ACS16": "#009E73",
+           "ACS10A": "#E69F00", "ACS11": "#CC79A7"}
+GRIS, TINTA, TINTA_2 = "#b8b7b0", "#0b0b0b", "#52514e"
+ESTACION = {12: "Verano", 1: "Verano", 2: "Verano", 3: "Otoño", 4: "Otoño", 5: "Otoño",
+            6: "Invierno", 7: "Invierno", 8: "Invierno",
+            9: "Primavera", 10: "Primavera", 11: "Primavera"}
+ORDEN_EST = ["Verano", "Otoño", "Invierno", "Primavera"]
+MESES = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"]
+MESES_LARGO = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto",
+               "septiembre", "octubre", "noviembre", "diciembre"]
+UMBRAL = 5.0        # mg/L: umbral de alerta que uso en todo el proyecto
+LIMITE_12C = 3.4    # mg/L: límite de tolerancia del salmón del Atlántico a 12 °C (Remen et al., 2013)
+PLANTILLA = dict(template="simple_white", font=dict(family="Inter, Arial, sans-serif", size=13),
+                 margin=dict(l=10, r=10, t=60, b=10), hoverlabel=dict(bgcolor="white"),
+                 title=dict(x=0, xanchor="left", font=dict(size=16, color=TINTA)))
+
+
+def num(x, d=1):
+    """Número con coma decimal y punto de miles, como se escribe en Chile."""
+    return f"{x:,.{d}f}".replace(",", "X").replace(".", ",").replace("X", ".")
+
+
+def etiqueta(boya):
+    return f"{BOYAS[boya][0]} ({boya})"
+
+
+# Datos ya validados por 02-limpieza-boyas.py (rangos y excepciones documentados ahí)
+horario = pd.read_csv(PROCESADOS / "boyas_horario_validado.csv", parse_dates=["fecha_hora_utc"])
+horario = horario.set_index("fecha_hora_utc")
+horario.index = horario.index.tz_convert("America/Santiago")
+diario = pd.read_csv(PROCESADOS / "boyas_diario.csv", parse_dates=["fecha"])
+# ACS17A: los primeros 19 días son artefactos de la instalación de la boya (ver README)
+inicio_17a = horario[horario.boya == "ACS17A"].index.min() + pd.Timedelta(days=19)
+horario = horario[(horario.boya != "ACS17A") | (horario.index >= inicio_17a)]
+diario = diario[(diario.boya != "ACS17A") | (diario.fecha >= inicio_17a.tz_localize(None).normalize())]
+horario["estacion"] = pd.Categorical(horario.index.month.map(ESTACION), ORDEN_EST, ordered=True)
+diario["estacion"] = pd.Categorical(diario.fecha.dt.month.map(ESTACION), ORDEN_EST, ordered=True)
+
+cruce = pd.read_csv(PROCESADOS / "cruce_mensual_boya_comuna.csv", parse_dates=["fecha"])
+corr = pd.read_csv(PROCESADOS / "correlaciones_boya_mortalidad.csv")
+residuos = pd.read_csv(PROCESADOS / "residuos_oxigeno_por_boya.csv", parse_dates=["fecha"])
+diccionario = pd.read_csv(RAIZ / "datos" / "diccionario_datos.csv")
+```
+
+```{python}
+#| label: cifras-clave
+#| include: false
+# Cifras que aparecen en el texto. Se calculan aquí para que el texto cambie si cambian los datos.
+prof = horario.dropna(subset=["oxigeno_mgl_prof"])
+pct_bajo = lambda umbral: prof.groupby("boya").oxigeno_mgl_prof.apply(lambda s: (s < umbral).mean() * 100)
+pct5, pct4 = pct_bajo(UMBRAL), pct_bajo(4)
+
+acs1 = diario[diario.boya == "ACS1"].set_index("fecha")
+dias_bajo4 = acs1.oxigeno_mgl_prof.lt(4).groupby(acs1.index.year).sum()
+dias_validos = acs1.oxigeno_mgl_prof.notna().groupby(acs1.index.year).sum()
+may_jun = acs1.loc["2026-05":"2026-06"]
+o2_may_jun, temp_may_jun = may_jun.oxigeno_mgl_prof.mean(), may_jun.temp_agua_prof.mean()
+acs1_2025 = acs1.loc["2025-05":"2025-06"].oxigeno_mgl_prof.mean()
+
+g1 = cruce[cruce.boya == "ACS1"].set_index("fecha")
+pico_acs1 = g1.tasa_ambiental.idxmax()
+mediana_acs1 = g1.tasa_ambiental.median()
+
+
+def rho(boya, variable="oxigeno_prof", tasa="tasa_ambiental"):
+    c = corr[(corr.boya == boya) & (corr.variable == variable) & (corr.tasa == tasa)].iloc[0]
+    p = "p < 0,001" if c.p < 0.001 else f"p = {num(c.p, 3)}"
+    return f"(ρ = {num(c.rho, 2).replace('-', '−')}; {p})"
+
+
+def ajustar_lineal(g, x="temp_agua_prof", y="oxigeno_mgl_prof", min_dias=30):
+    """Recta oxígeno ~ temperatura para un grupo. Devuelve n, pendiente y R² (como tidy + glance)."""
+    d = g[[x, y]].dropna()
+    if len(d) < min_dias:
+        return pd.Series({"n": len(d), "pendiente": np.nan, "r2": np.nan})
+    pendiente, _ = np.polyfit(d[x], d[y], 1)
+    r2 = np.corrcoef(d[x], d[y])[0, 1] ** 2
+    return pd.Series({"n": len(d), "pendiente": pendiente, "r2": r2})
+
+
+# Un modelo por boya y uno por boya y estación (group_by + nest + map en R)
+por_boya = diario.groupby("boya").apply(ajustar_lineal, include_groups=False).reindex(list(BOYAS))
+por_estacion = (diario.groupby(["boya", "estacion"], observed=True)
+                .apply(ajustar_lineal, include_groups=False).reset_index())
+r2_boya = por_boya.r2
+r2_otras = r2_boya.drop("ACS1").max()
+
+res1 = residuos[residuos.boya == "ACS1"].set_index("fecha")
+peores10 = res1.nsmallest(10, "residuo")
+res_may_jun = res1.loc["2026-05":"2026-06", "residuo"].mean()
+```
+
+::: {.lead}
+Los salmones de cultivo viven en jaulas fijas: si el agua se queda sin oxígeno, no pueden escapar. En la región de Los Lagos, el Instituto de Fomento Pesquero (IFOP) tiene boyas que miden el agua cada hora al lado de las salmoneras. Junté tres años de esas mediciones con la mortalidad de salmones que pedí a Sernapesca por Ley de Transparencia para responder una pregunta simple: **¿qué condiciones del agua anteceden a los episodios de mortalidad?**
+:::
+
+## La historia en 30 segundos {.unnumbered}
+
+::: {.grid}
+
+::: {.g-col-12 .g-col-md-4}
+::: {.cifra .continente}
+::: {.numero}
+`{python} f"{dias_bajo4.get(2026, 0):.0f}"` días
+:::
+::: {.texto}
+pasó el fondo del estuario de Reloncaví en 2026 con menos de 4 mg/L de oxígeno. En 2025 fueron `{python} f"{dias_bajo4.get(2025, 0):.0f}"`.
+:::
+:::
+:::
+
+::: {.g-col-12 .g-col-md-4}
+::: {.cifra .calor}
+::: {.numero}
+`{python} num(r2_boya['ACS1'] * 100, 0)` %
+:::
+::: {.texto}
+de la variación del oxígeno se explica por la temperatura en Reloncaví. En las otras cuatro boyas, casi nada: el calor no es toda la historia.
+:::
+:::
+:::
+
+::: {.g-col-12 .g-col-md-4}
+::: {.cifra .chiloe}
+::: {.numero}
+2 calendarios
+:::
+::: {.texto}
+de mortalidad: en el continente los peces mueren cuando falta oxígeno (otoño-invierno); en Chiloé, en primavera-verano, con oxígeno normal.
+:::
+:::
+:::
+
+:::
+
+## Por qué me hice esta pregunta
+
+El salmón es el segundo producto que más exporta Chile, después del cobre: en 2025 sumó US$ 6.552 millones, según el Consejo del Salmón.[^exportaciones] Casi toda esa producción crece en el mar interior del sur, en jaulas ancladas en estuarios, fiordos y canales.
+
+Un salmón necesita agua con suficiente oxígeno disuelto. En experimentos con salmón del Atlántico, Remen et al. (2013) encontraron que a 12 °C los peces ya no logran captar el oxígeno que necesitan cuando este baja de unos `{python} num(LIMITE_12C)` mg/L, y que ese límite sube con la temperatura.[^remen] Cuando el agua cae bajo ese nivel, los peces se estresan y pueden morir en masa. Ya ha pasado en la zona de este proyecto: en mayo de 2022, Sernapesca informó la muerte de unos 250 mil salmones (1.075 toneladas) en un centro del estuario de Reloncaví, en Cochamó, asociada a una baja de oxígeno.[^sanluis] Y en febrero de 2026, una empresa perdió 283 toneladas por hipoxia en Quinchao, Chiloé.[^invermar]
+
+Me interesa la salmonicultura debido a que es una de las industrias más importantes del país y es a lo que me quiero dedicar, y porque muchos de sus problemas son, en el fondo, problemas de manejo del ambiente. Las boyas del IFOP generan datos públicos cada hora, pero casi nadie los mira junto con la mortalidad. Por eso me hice tres preguntas exploratorias:
+
+1. **¿Dónde y cuándo baja el oxígeno?**
+2. **¿La temperatura del agua explica esas bajas?**
+3. **¿Los meses con menos oxígeno son los meses con más peces muertos?**
+
+## Los datos: cinco boyas y una solicitud de transparencia
+
+Usé dos fuentes:
+
+- **Boyas del IFOP.** Promedios horarios de 13 variables (temperatura, oxígeno, salinidad, algas, viento, etc.) en las 5 boyas de Los Lagos, descargados de su [API pública](https://acs.ifop.cl/api/docs/public/). Cada boya tiene una sonda cerca de la superficie y otra más profunda.
+- **Sernapesca.** Mortalidad semanal de salmónidos por comuna y causa (2017 a 2026) y peces en cultivo por comuna y mes, entregados por la solicitud de transparencia AH010T0009768.
+
+Pedí la mortalidad por agrupación de concesiones, pero Sernapesca la entregó por comuna. Por eso cada boya representa a la comuna donde está instalada (@fig-mapa y @tbl-boyas).
+
+::: {#fig-mapa}
+
+```{python}
+# El primer gráfico también carga plotly.js; por eso la figura va dentro de un bloque ::: con su leyenda abajo
+resumen = (horario.groupby("boya")
+           .agg(desde=("oxigeno_mgl_prof", lambda s: s.dropna().index.min()),
+                hasta=("oxigeno_mgl_prof", lambda s: s.dropna().index.max()),
+                pct_valido=("oxigeno_mgl_prof", lambda s: s.notna().mean() * 100))
+           .reindex(BOYAS))
+mapa = pd.DataFrame([{"boya": b, "comuna": c, "zona": z, "lat": COORD[b][0], "lon": COORD[b][1],
+                      "desde": f"{MESES[resumen.loc[b, 'desde'].month - 1]} {resumen.loc[b, 'desde'].year}"}
+                     for b, (c, z) in BOYAS.items()])
+fig = px.scatter_map(mapa, lat="lat", lon="lon", color="boya", color_discrete_map=COLORES,
+                     hover_name="boya", hover_data={"comuna": True, "zona": True, "desde": True,
+                                                    "lat": False, "lon": False, "boya": False},
+                     zoom=6.6, center=dict(lat=-42.3, lon=-72.95), height=430,
+                     map_style="open-street-map")
+fig.update_traces(marker=dict(size=15))
+fig.update_layout(**PLANTILLA)
+fig.update_layout(margin=dict(t=10), legend_title_text="")
+fig.show()
+```
+
+Las cinco boyas del IFOP en Los Lagos. Pasa el mouse sobre cada punto para ver su comuna y desde cuándo mide.
+:::
+
+```{python}
+#| label: tbl-boyas
+#| tbl-cap: "Las boyas, la comuna que representan y qué tan completos están sus datos de oxígeno profundo."
+tabla = pd.DataFrame({
+    "Boya": list(BOYAS),
+    "Comuna": [c for c, _ in BOYAS.values()],
+    "Zona": [z for _, z in BOYAS.values()],
+    "Oxígeno profundo desde": [f"{MESES[d.month - 1]} {d.year}" for d in resumen.desde],
+    "Horas con dato válido": [f"{num(p, 0)} %" for p in resumen.pct_valido],
+})
+Markdown(tabla.to_markdown(index=False))
+```
+
+### Cómo se juntan las dos fuentes
+
+Los datos de las boyas pasan por limpieza y validación, se resumen por mes y se unen con la mortalidad usando la comuna como llave. Cada paso es un script numerado del [repositorio](https://github.com/EliasFort/agp3141-oxigeno-salmonicultura):
+
+```{mermaid}
+%%| fig-width: 8
+flowchart LR
+  A["IFOP: 5 boyas<br/>dato cada hora"] --> B["02 limpieza y<br/>04 validación"]
+  B --> C["Promedios diarios<br/>y mensuales"]
+  D["Sernapesca: mortalidad<br/>semanal y existencias"] --> E["05 lectura y<br/>tasa mensual (%)"]
+  C --> F{"06 unión por comuna<br/>boya → comuna"}
+  E --> F
+  F --> G["Tres hallazgos<br/>(este sitio)"]
+```
+
+::: {.callout-note collapse="true"}
+## Diccionario de datos (clic para abrir)
+
+Cada variable que uso, con su unidad y los valores que acepto como válidos. Lo que cae fuera de rango es una falla del sensor y pasa a NA. El archivo completo está en `datos/diccionario_datos.csv`.
+
+```{python}
+#| label: tbl-diccionario
+#| tbl-cap: "Diccionario de las dos tablas principales del proyecto."
+#| echo: false
+d = diccionario.rename(columns={"tabla": "Tabla", "variable": "Variable", "etiqueta": "Etiqueta",
+                                "tipo": "Tipo", "unidad": "Unidad", "valores_validos": "Valores válidos",
+                                "faltantes": "Faltantes"})
+d["Tabla"] = d.Tabla.map({"boyas_horario_validado": "boyas (horaria)",
+                          "cruce_mensual_boya_comuna": "cruce (mensual)"})
+Markdown(d.drop(columns="descripcion").fillna("").to_markdown(index=False))
+```
+:::
+
+### ¿Qué datos faltan y por qué?
+
+Ninguna boya mide todas las horas. A veces no transmite y otras veces entrega valores imposibles (oxígeno de 6.527 mg/L, agua a 33 °C) que convertí en NA. La @fig-ausentes muestra, mes a mes, qué parte de las horas tiene un dato válido de oxígeno profundo, que es la variable central de este trabajo.
+
+```{python}
+#| label: fig-ausentes
+#| fig-cap: "Porcentaje de horas de cada mes con un dato válido de oxígeno profundo. Los espacios en blanco son meses en que la boya aún no medía."
+mes = horario.index.tz_localize(None).to_period("M")
+disp = (horario.oxigeno_mgl_prof.notna().groupby([horario.boya, mes]).mean() * 100).unstack()
+disp = disp.reindex(list(BOYAS))
+disp.columns = disp.columns.to_timestamp()
+fig = go.Figure(go.Heatmap(
+    z=disp.values, x=disp.columns, y=[etiqueta(b) for b in disp.index],
+    colorscale="Viridis", zmin=0, zmax=100, xgap=1, ygap=2,
+    colorbar=dict(title="% horas", ticksuffix=" %", len=0.9),
+    hovertemplate="%{y}<br>%{x|%m/%Y}: %{z:.0f} % de las horas<extra></extra>"))
+fig.update_layout(**PLANTILLA, height=300,
+                  title_text="ACS16 es la boya con más huecos; ACS1 y ACS11 casi no tienen")
+fig.update_yaxes(autorange="reversed")
+fig.show()
+```
+
+Siguiendo la clasificación vista en el curso, en mis datos aparecen los tres tipos de datos ausentes:
+
+- **Completamente al azar (MCAR).** La mayoría de los cortes duran una o dos horas y parecen fallas de transmisión, sin relación con lo que se mide.
+- **Al azar, según otra variable (MAR).** En los primeros meses de algunas boyas faltan oxígeno y salinidad mientras la temperatura sí se midió: la ausencia depende de la fecha de instalación, no del valor.
+- **No al azar (MNAR).** El sensor de algas tiene un máximo y se satura cuando hay demasiadas: el dato falta justo cuando es más alto. Eso importa porque las floraciones de algas también matan salmones.
+
+Decidí **no borrar filas completas**: si una hora tiene un valor imposible de oxígeno, ese valor pasa a NA, pero la temperatura de esa misma hora se conserva. Para los cruces con mortalidad solo uso los meses con al menos 15 días de datos, para que un promedio no dependa de unas pocas horas.
+
+## Hallazgo 1: dónde y cuándo baja el oxígeno {#hallazgo-1}
+
+### En 2026, el fondo del estuario de Reloncaví pasó casi cinco meses cerca del límite que tolera un salmón
+
+El oxígeno en profundidad es lo que más cambia entre boyas. En las dos de Chiloé casi nunca baja de `{python} num(UMBRAL, 0)` mg/L. En cambio, en el estuario de Reloncaví (ACS1) estuvo bajo ese nivel el `{python} num(pct5['ACS1'], 0)` % de las horas medidas, y en el fiordo Comau (ACS17A) el `{python} num(pct5['ACS17A'], 0)` % (@tbl-hipoxia). La @fig-calendario-oxigeno lo muestra mes a mes: el color oscuro, que es poco oxígeno, se concentra en las boyas del continente y en otoño-invierno.
+
+```{python}
+#| label: fig-calendario-oxigeno
+#| fig-cap: "Oxígeno disuelto en la sonda profunda, promedio de cada mes. Los colores oscuros son meses con poco oxígeno."
+o2_mes = horario.oxigeno_mgl_prof.groupby([horario.boya, mes]).mean().unstack().reindex(list(BOYAS))
+o2_mes.columns = o2_mes.columns.to_timestamp()
+fig = go.Figure(go.Heatmap(
+    z=o2_mes.values, x=o2_mes.columns, y=[etiqueta(b) for b in o2_mes.index],
+    colorscale="Viridis", zmin=3, zmax=10, xgap=1, ygap=2,
+    colorbar=dict(title="mg/L", len=0.9),
+    hovertemplate="%{y}<br>%{x|%m/%Y}: %{z:.1f} mg/L<extra></extra>"))
+fig.update_layout(**PLANTILLA, height=320,
+                  title_text="El oxígeno profundo baja en el continente, sobre todo en 2026")
+fig.update_yaxes(autorange="reversed")
+fig.show()
+```
+
+Lo de 2026 en Reloncaví no tiene comparación con los años anteriores. Ese año el oxígeno profundo pasó **`{python} f"{dias_bajo4.get(2026, 0):.0f}"` días bajo 4 mg/L** (promedio diario), contra `{python} f"{dias_bajo4.get(2024, 0):.0f}"` días en 2024 y `{python} f"{dias_bajo4.get(2025, 0):.0f}"` en 2025. En mayo y junio promedió `{python} num(o2_may_jun)` mg/L con el agua a `{python} num(temp_may_jun)` °C, o sea, justo en el límite de tolerancia que describen Remen et al. (2013). Un año antes, en esos mismos meses, el promedio era `{python} num(acs1_2025)` mg/L (@fig-reloncavi).
+
+```{python}
+#| label: fig-reloncavi
+#| fig-cap: "Oxígeno profundo diario en el estuario de Reloncaví (ACS1), un año por línea. La línea punteada es el umbral de alerta (5 mg/L) y la segmentada, el límite de tolerancia del salmón a 12 °C (3,4 mg/L, Remen et al. 2013)."
+fig = go.Figure()
+estilos = {2024: dict(color=GRIS, width=1.5), 2025: dict(color="#7d7c76", width=1.5),
+           2026: dict(color=COLORES["ACS1"], width=3)}
+for anio, linea in estilos.items():
+    s = acs1.loc[str(anio), "oxigeno_mgl_prof"]
+    x = s.index.map(lambda f: f.replace(year=2000))  # mismo eje para todos los años
+    fig.add_scatter(x=x, y=s.values, mode="lines", line=linea, name=str(anio),
+                    hovertemplate=f"{anio}" + ", %{x|%d/%m}: %{y:.1f} mg/L<extra></extra>")
+fig.add_hline(y=UMBRAL, line_dash="dot", line_color=TINTA_2, line_width=2, layer="above",
+              annotation_text="umbral de alerta, 5 mg/L", annotation_position="top right")
+fig.add_hline(y=LIMITE_12C, line_dash="dash", line_color=COLORES["ACS17A"], line_width=2, layer="above",
+              annotation_text="límite de tolerancia a 12 °C", annotation_position="bottom right",
+              annotation_font_color=COLORES["ACS17A"])
+fig.update_layout(**PLANTILLA, height=420,
+                  title_text="2026 fue el peor año en Reloncaví: el oxígeno no se recuperó entre marzo y julio",
+                  yaxis_title="Oxígeno profundo (mg/L)", xaxis_title="Mes del año",
+                  legend=dict(orientation="h", y=1.02, x=1, xanchor="right", yanchor="bottom"))
+inicio_mes = pd.date_range("2000-01-01", periods=12, freq="MS")
+fig.update_xaxes(tickvals=inicio_mes, ticktext=MESES)
+fig.show()
+```
+
+```{python}
+#| label: tbl-hipoxia
+#| tbl-cap: "Oxígeno en la sonda profunda por boya: valor típico, horas bajo 5 y bajo 4 mg/L y el peor día del registro."
+peor = diario.groupby("boya").oxigeno_mgl_prof.min()
+tabla = pd.DataFrame({
+    "Boya": [etiqueta(b) for b in BOYAS],
+    "Mediana (mg/L)": [num(prof[prof.boya == b].oxigeno_mgl_prof.median()) for b in BOYAS],
+    "Horas bajo 5 mg/L": [f"{num(pct5.get(b, 0), 1)} %" for b in BOYAS],
+    "Horas bajo 4 mg/L": [f"{num(pct4.get(b, 0), 1)} %" for b in BOYAS],
+    "Peor día (mg/L)": [num(peor[b]) for b in BOYAS],
+})
+Markdown(tabla.to_markdown(index=False, colalign=["left"] + ["right"] * 4))
+```
+
+## Hallazgo 2: ¿Lo explica la temperatura? {#hallazgo-2}
+
+
+### El calor explica el oxígeno solo en Reloncaví, y ni siquiera explica lo de 2026
+
+El agua más cálida disuelve menos oxígeno, así que esperaba que en todas las boyas el oxígeno bajara cuando sube la temperatura. Para comprobarlo ajusté una recta por boya (oxígeno profundo según temperatura profunda, promedios diarios) y otra por boya y estación del año, con una misma función aplicada a cada grupo.
+
+Solo en Reloncaví se cumple lo esperado: la temperatura explica el `{python} num(r2_boya['ACS1'] * 100, 0)` % de la variación del oxígeno (R² = `{python} num(r2_boya['ACS1'], 2)`), y cada grado más se asocia con `{python} num(-por_boya.loc['ACS1', 'pendiente'])` mg/L menos de oxígeno. En las otras cuatro boyas la temperatura explica como máximo el `{python} num(r2_otras * 100, 0)` %. Al separar por estación (@fig-r2), la relación de Reloncaví es fuerte en otoño y primavera y casi desaparece en invierno, que es justo cuando el oxígeno está más bajo.
+
+```{python}
+#| label: fig-r2
+#| fig-cap: "Qué parte del oxígeno profundo explica la temperatura (R²), por boya y estación. La flecha indica el signo de la relación: ↓ más calor, menos oxígeno; ↑ más calor, más oxígeno."
+tabla_r2 = por_estacion.pivot(index="boya", columns="estacion", values="r2").reindex(list(BOYAS))[ORDEN_EST]
+signo = por_estacion.pivot(index="boya", columns="estacion", values="pendiente").reindex(list(BOYAS))[ORDEN_EST]
+texto = [[("" if np.isnan(r) else f"{num(r, 2)} {'↓' if p < 0 else '↑'}") for r, p in zip(fr, fp)]
+         for fr, fp in zip(tabla_r2.values, signo.values)]
+fig = go.Figure(go.Heatmap(
+    z=tabla_r2.values, x=ORDEN_EST, y=[etiqueta(b) for b in tabla_r2.index],
+    text=texto, texttemplate="%{text}", textfont=dict(size=14),
+    colorscale="Viridis", zmin=0, zmax=1, xgap=3, ygap=3,
+    colorbar=dict(title="R²", len=0.9),
+    hovertemplate="%{y}, %{x}: R² = %{z:.2f}<extra></extra>"))
+fig.update_layout(**PLANTILLA, height=360,
+                  title_text="La temperatura explica bien el oxígeno solo en algunas estaciones y boyas")
+fig.update_yaxes(autorange="reversed")
+fig.show()
+```
+
+En algunas estaciones otras boyas también muestran relaciones fuertes, pero al revés (↑): más calor, más oxígeno. La física sola diría lo contrario, así que ahí debe mandar otra cosa, como la mezcla del agua o las algas, que producen oxígeno cuando crecen. Cada pestaña muestra los puntos de una boya (@fig-temp-oxigeno); en Chiloé la nube de puntos no tiene una dirección clara.
+
+```{python}
+#| include: false
+def grafico_dispersion(boya):
+    d = diario[diario.boya == boya].dropna(subset=["temp_agua_prof", "oxigeno_mgl_prof"])
+    a, b = np.polyfit(d.temp_agua_prof, d.oxigeno_mgl_prof, 1)
+    xs = np.linspace(d.temp_agua_prof.min(), d.temp_agua_prof.max(), 50)
+    fig = go.Figure()
+    fig.add_scatter(x=d.temp_agua_prof, y=d.oxigeno_mgl_prof, mode="markers",
+                    marker=dict(color=COLORES[boya], size=6, opacity=0.45), name="un día",
+                    customdata=d.fecha.dt.strftime("%d-%m-%Y"),
+                    hovertemplate="%{customdata}: %{x:.1f} °C · %{y:.1f} mg/L<extra></extra>")
+    fig.add_scatter(x=xs, y=a * xs + b, mode="lines", line=dict(color=TINTA, width=2),
+                    name=f"recta, R² = {num(r2_boya[boya], 2)}", hoverinfo="skip")
+    fig.add_hline(y=UMBRAL, line_dash="dot", line_color=TINTA_2, line_width=2, layer="above")
+    fig.update_layout(**PLANTILLA)
+    fig.update_layout(height=360, margin=dict(t=30), xaxis_title="Temperatura en profundidad (°C)",
+                      yaxis_title="Oxígeno en profundidad (mg/L)",
+                      legend=dict(orientation="h", y=1.08, x=0))
+    return fig
+```
+
+::: {#fig-temp-oxigeno}
+
+:::: {.panel-tabset}
+
+## Cochamó (ACS1)
+```{python}
+#| echo: false
+grafico_dispersion("ACS1").show()
+```
+
+## Hualaihué (ACS17A)
+```{python}
+#| echo: false
+grafico_dispersion("ACS17A").show()
+```
+
+## Chaitén (ACS16)
+```{python}
+#| echo: false
+grafico_dispersion("ACS16").show()
+```
+
+## Puqueldón (ACS10A)
+```{python}
+#| echo: false
+grafico_dispersion("ACS10A").show()
+```
+
+## Queilén (ACS11)
+```{python}
+#| echo: false
+grafico_dispersion("ACS11").show()
+```
+
+::::
+
+Temperatura y oxígeno en la sonda profunda, un punto por día. La línea punteada es el umbral de alerta de 5 mg/L.
+:::
+
+Lo más interesante sale de comparar cada día con lo que la recta predice para su temperatura. A esa diferencia se le llama **residuo**: si es negativo, ese día hubo menos oxígeno del que la temperatura haría esperar. En Reloncaví, `{python} f"{(peores10.index.year == 2026).sum()}"` de los 10 días con el residuo más negativo son de 2026, y en mayo y junio de ese año el oxígeno estuvo, en promedio, `{python} num(-res_may_jun)` mg/L por debajo de lo esperado (@fig-residuos). **La caída de 2026 no fue por agua más cálida.** Algo más la produjo: por ejemplo, agua más estratificada, cambios en el aporte de los ríos o más materia orgánica consumiendo oxígeno. Con estos datos no puedo saber cuál de esas causas fue.
+
+```{python}
+#| label: fig-residuos
+#| fig-cap: "Residuo mensual del modelo de Reloncaví: oxígeno medido menos oxígeno esperado según la temperatura. Las barras azules son meses con menos oxígeno del esperado."
+r_mes = res1.residuo.resample("MS").mean().dropna()
+fig = go.Figure(go.Bar(
+    x=r_mes.index, y=r_mes.values,
+    marker_color=[COLORES["ACS1"] if v < 0 else GRIS for v in r_mes.values],
+    customdata=[f"{MESES[f.month - 1]} {f.year}" for f in r_mes.index],
+    hovertemplate="%{customdata}: %{y:+.2f} mg/L<extra></extra>"))
+fig.add_hline(y=0, line_color=TINTA_2, line_width=1)
+ticks_r = pd.date_range("2024-01-01", r_mes.index.max(), freq="6MS")
+fig.update_xaxes(tickvals=ticks_r, ticktext=[f"{MESES[t.month - 1]} {t.year}" for t in ticks_r])
+fig.update_layout(**PLANTILLA, height=360, showlegend=False,
+                  title_text="En 2026 hubo mucho menos oxígeno del que explica la temperatura",
+                  yaxis_title="Medido − esperado (mg/L)", xaxis_title="")
+fig.show()
+```
+
+## Hallazgo 3: ¿Coincide con la mortalidad? {#hallazgo-3}
+
+```{python}
+#| include: false
+# Calendario de la mortalidad ambiental: qué parte del total del año ocurre en cada mes, por comuna
+cal = cruce.groupby(["boya", "mes"]).tasa_ambiental.mean().unstack().reindex(list(BOYAS))
+cal = cal.div(cal.sum(axis=1), axis=0) * 100
+meses_frios = [3, 4, 5, 6, 7, 8]
+pct_frio = cal[meses_frios].sum(axis=1)
+
+g11 = cruce[cruce.boya == "ACS11"].set_index("fecha")
+pico_11 = g11.tasa_ambiental.idxmax()
+share_pico_11 = g11.tasa_ambiental.max() / g11.tasa_ambiental.sum() * 100
+```
+
+### Donde falta oxígeno mueren más peces; en Chiloé la mortalidad sigue otro calendario
+
+Para comparar comunas con distinta cantidad de peces uso la **tasa de mortalidad ambiental**: peces muertos por causa *Ambiental* en el mes divididos por los peces en cultivo de la comuna ese mes. Sernapesca usa esa causa para muertes por falta de oxígeno, floraciones de algas y otros factores del agua.
+
+En Cochamó, la mortalidad ambiental de un mes normal es de `{python} num(mediana_acs1, 2)` %. En `{python} MESES_LARGO[pico_acs1.month - 1]` de `{python} f"{pico_acs1.year}"`, en plena racha de oxígeno bajo, llegó a **`{python} num(g1.tasa_ambiental.max(), 2)` %**, unas `{python} num(g1.tasa_ambiental.max() / mediana_acs1, 0)` veces lo normal (@fig-serie). En las tres boyas del continente, los meses con menos oxígeno profundo son los meses con más mortalidad ambiental: Hualaihué `{python} rho("ACS17A")`, Chaitén `{python} rho("ACS16")` y Cochamó `{python} rho("ACS1")`.
+
+```{python}
+#| label: fig-serie
+#| fig-cap: "Oxígeno profundo (arriba) y mortalidad ambiental de la comuna (abajo), promedios mensuales. Haz clic en la leyenda para mostrar u ocultar boyas."
+fig = make_subplots(rows=2, cols=1, shared_xaxes=True, vertical_spacing=0.08)
+for boya in BOYAS:
+    g = cruce[cruce.boya == boya].set_index("fecha").sort_index()
+    meses_g = pd.date_range(g.index.min(), g.index.max(), freq="MS") + pd.Timedelta(days=14)
+    g = g.reindex(meses_g)  # los meses sin datos cortan la línea
+    visible = True if boya in ("ACS1", "ACS17A") else "legendonly"
+    kw = dict(mode="lines+markers", line=dict(color=COLORES[boya], width=2), marker=dict(size=6),
+              legendgroup=boya, visible=visible)
+    fig.add_scatter(x=g.index, y=g.oxigeno_prof, name=etiqueta(boya), row=1, col=1,
+                    hovertemplate="%{y:.2f} mg/L", **kw)
+    fig.add_scatter(x=g.index, y=g.tasa_ambiental, name=boya, showlegend=False, row=2, col=1,
+                    hovertemplate="%{y:.2f} %", **kw)
+fig.add_hline(y=UMBRAL, line_dash="dot", line_color=TINTA_2, line_width=2, layer="above", row=1, col=1,
+              annotation_text="5 mg/L", annotation_position="bottom left")
+fig.update_yaxes(title_text="Oxígeno profundo (mg/L)", row=1, col=1)
+fig.update_yaxes(title_text="Mortalidad ambiental (%)", row=2, col=1)
+fig.update_layout(**PLANTILLA)
+fig.update_layout(height=640, hovermode="x unified", margin=dict(t=60, b=80),
+                  title_text="Cuando el oxígeno cae bajo 5 mg/L, la mortalidad ambiental sube",
+                  legend=dict(orientation="h", yanchor="top", y=-0.08, x=0))
+ticks = pd.date_range("2023-01-01", "2026-07-01", freq="6MS")
+fig.update_xaxes(tickvals=ticks, ticktext=[f"{MESES[t.month - 1]} {t.year}" for t in ticks])
+fig.show()
+```
+
+En Chiloé la historia es otra. Ahí el oxígeno profundo casi nunca baja de 5 mg/L y no se relaciona con la mortalidad: en Puqueldón, `{python} rho("ACS10A")`. Pero los peces igual mueren por causas ambientales, **en otra época del año**. La @fig-calendario-mortalidad reparte la mortalidad ambiental de cada comuna entre los meses del año: en el continente, entre el `{python} num(pct_frio[CONTINENTE].min(), 0)` % y el `{python} num(pct_frio[CONTINENTE].max(), 0)` % ocurre de marzo a agosto, los meses de oxígeno bajo. En Chiloé eso baja al `{python} num(pct_frio['ACS10A'], 0)` % en Puqueldón y al `{python} num(pct_frio['ACS11'], 0)` % en Queilén: el resto ocurre en primavera y verano.
+
+```{python}
+#| label: fig-calendario-mortalidad
+#| fig-cap: "En qué meses ocurre la mortalidad ambiental de cada comuna: porcentaje del total del año que cae en cada mes (promedio de los años disponibles). Cada fila suma 100 %."
+fig = go.Figure(go.Heatmap(
+    z=cal.values, x=MESES, y=[etiqueta(b) for b in cal.index],
+    text=[[num(v, 0) for v in fila] for fila in cal.values], texttemplate="%{text}",
+    colorscale="Viridis", zmin=0, zmax=50, xgap=2, ygap=3,
+    colorbar=dict(title="% del año", ticksuffix=" %", len=0.9),
+    hovertemplate="%{y}, %{x}: %{z:.0f} % de la mortalidad ambiental del año<extra></extra>"))
+fig.add_shape(type="rect", xref="x", yref="paper", x0=1.5, x1=7.5, y0=0, y1=1,
+              line=dict(color="white", width=2, dash="dot"))
+fig.update_layout(**PLANTILLA, height=340,
+                  title_text="El continente pierde peces en otoño-invierno; Chiloé, en primavera-verano")
+fig.update_yaxes(autorange="reversed")
+fig.show()
+```
+
+¿Qué acompaña a la mortalidad en Chiloé? La @fig-correlaciones compara, boya por boya, tres condiciones del agua con la mortalidad ambiental. En Puqueldón los meses de **agua más cálida** son los de más mortalidad `{python} rho("ACS10A", "temp_sup")`. En Queilén casi toda la mortalidad ambiental del período (`{python} num(share_pico_11, 0)` %) ocurrió en un solo mes, `{python} MESES_LARGO[pico_11.month - 1]` de `{python} f"{pico_11.year}"`, con el oxígeno profundo alto (`{python} num(g11.loc[pico_11, 'oxigeno_prof'])` mg/L). Ahí la mortalidad acompaña a **más fluorescencia**, que es un indicador de algas `{python} rho("ACS11", "fluor_sup")`. Una explicación posible es que en Chiloé el problema sean las floraciones de algas de primavera y verano más que la falta de oxígeno. Mis datos no alcanzan para probarlo: la fluorescencia no distingue algas nocivas de inofensivas y Queilén tiene solo `{python} f"{len(g11)}"` meses de registro.
+
+```{python}
+#| label: fig-correlaciones
+#| fig-cap: "Correlación de Spearman (ρ) entre cada condición del agua y la mortalidad ambiental de la comuna, mes a mes. Los círculos llenos son relaciones con p < 0,05; los vacíos pueden ser azar."
+VARIABLES = {"oxigeno_prof": "Oxígeno profundo", "temp_sup": "Temperatura superficial",
+             "fluor_sup": "Fluorescencia (algas)"}
+c = corr[(corr.tasa == "tasa_ambiental") & corr.variable.isin(VARIABLES)]
+fig = make_subplots(rows=1, cols=3, shared_yaxes=True, subplot_titles=list(VARIABLES.values()),
+                    horizontal_spacing=0.04)
+for j, var in enumerate(VARIABLES, start=1):
+    for boya in BOYAS:
+        f = c[(c.variable == var) & (c.boya == boya)]
+        if f.empty:
+            continue
+        f = f.iloc[0]
+        lleno = f.p < 0.05
+        fig.add_scatter(x=[f.rho], y=[etiqueta(boya)], mode="markers", showlegend=False,
+                        marker=dict(size=15, color=COLORES[boya] if lleno else "white",
+                                    line=dict(color=COLORES[boya], width=2.5)),
+                        hovertemplate=(f"{etiqueta(boya)}<br>{VARIABLES[var]}<br>ρ = {num(f.rho, 2)}, "
+                                       f"p = {num(f.p, 3)}, {f.n_meses:.0f} meses<extra></extra>"),
+                        row=1, col=j)
+    fig.add_vline(x=0, line_color=TINTA_2, line_width=1, row=1, col=j)
+fig.update_xaxes(range=[-1, 1], tickvals=[-1, -0.5, 0, 0.5, 1], ticktext=["−1", "−0,5", "0", "0,5", "1"],
+                 title_text="ρ")
+fig.update_yaxes(autorange="reversed", categoryorder="array",
+                 categoryarray=[etiqueta(b) for b in BOYAS])
+fig.update_layout(**PLANTILLA)
+fig.update_layout(height=380, margin=dict(t=100),
+                  title_text="Continente: menos oxígeno, más mortalidad. Chiloé: más calor o más algas")
+fig.show()
+```
+
+```{python}
+#| label: tbl-correlaciones
+#| tbl-cap: "Las mismas correlaciones en números. ρ va de −1 a 1: negativo significa que cuando la variable baja, la mortalidad sube. Con p < 0,05 (en negrita) es poco probable que la relación sea solo azar."
+def celda(boya, var):
+    f = c[(c.boya == boya) & (c.variable == var)]
+    if f.empty:
+        return "—"
+    f = f.iloc[0]
+    texto = num(f.rho, 2).replace("-", "−")
+    return f"**{texto}**" if f.p < 0.05 else texto
+
+tabla = pd.DataFrame({"Comuna (boya)": [etiqueta(b) for b in BOYAS],
+                      "Meses": [f"{c[c.boya == b].n_meses.max():.0f}" for b in BOYAS]})
+for var, nombre in VARIABLES.items():
+    tabla[nombre] = [celda(b, var) for b in BOYAS]
+Markdown(tabla.to_markdown(index=False, colalign=["left"] + ["right"] * 4))
+```
+
+## Qué significa
+
+- **El riesgo de falta de oxígeno está en el continente.** El estuario de Reloncaví y el fiordo Comau tienen el agua profunda más pobre en oxígeno, y ahí los meses de oxígeno bajo coinciden con más peces muertos. Es donde más sirve vigilar la sonda profunda.
+- **2026 fue un año excepcional en Reloncaví** y no se explica por el calor. Vale la pena estudiar qué cambió ese año en el estuario.
+- **En Chiloé conviene mirar otra cosa.** La mortalidad ambiental llega en primavera-verano con oxígeno normal, junto con agua más cálida o más algas. Ahí la sonda de oxígeno no basta para anticipar el problema.
+- **Los datos públicos alcanzan para hacer una alerta temprana simple.** Con la API del IFOP se podría avisar cuando el oxígeno profundo pasa varios días bajo 5 mg/L. Si Sernapesca publicara la mortalidad por agrupación de concesiones, y no solo por comuna, el cruce sería mucho más preciso.
+
+::: {.callout-warning}
+## Limitaciones
+
+- **Pocos meses por boya** para cruzar con mortalidad: entre `{python} f"{cruce.groupby('boya').size().min()}"` y `{python} f"{cruce.groupby('boya').size().max()}"`. Las correlaciones son exploratorias.
+- **Una boya representa a toda su comuna**, aunque haya centros de cultivo a varios kilómetros.
+- **La causa "Ambiental" mezcla** falta de oxígeno, floraciones de algas y otros factores.
+- **Son asociaciones, no causas.** Que el oxígeno bajo y la mortalidad coincidan no prueba que una cause la otra.
+- **El umbral de 5 mg/L es una referencia de alerta**, no un límite exacto: la tolerancia del salmón cambia con la temperatura, la especie y el tamaño del pez.
+:::
+
+## Cómo lo hice {#metodos}
+
+Todo el análisis está en el [repositorio de GitHub](https://github.com/EliasFort/agp3141-oxigeno-salmonicultura) y se puede reproducir desde cero. Los datos brutos nunca se editan; cada script lee de `datos/` y escribe en `datos/procesados/` o `figuras/`, y este sitio se genera con Quarto a partir de esos resultados. El botón **Código** (arriba a la derecha) muestra el código de cada figura.
+
+```
+agp3141-oxigeno-salmonicultura/
+├── datos/
+│   ├── brutos/            # tal como vienen del IFOP y Sernapesca (no se tocan)
+│   ├── procesados/        # generados por los scripts
+│   └── diccionario_datos.csv
+├── scripts/               # 01 a 06, numerados en el orden en que se corren
+├── figuras/               # figuras estáticas de los scripts
+├── informe/index.qmd      # código fuente de este sitio
+├── docs/index.html        # este sitio (GitHub Pages)
+├── requirements.txt       # ambiente de Python con versiones fijas
+└── README.md
+```
+
+```{python}
+#| label: tbl-curso
+#| tbl-cap: "Dónde usé lo visto en cada clase del curso."
+#| echo: false
+curso = pd.DataFrame([
+    ("Reproducibilidad y compendio", "Un proyecto = una carpeta; `brutos/` no se toca; scripts cortos y numerados; README"),
+    ("Git y GitHub", "Repositorio público con el historial del proyecto"),
+    ("Ambientes", "`requirements.txt` con versiones fijas (`pip install -r requirements.txt`)"),
+    ("Análisis exploratorio y datos ausentes", "`01-eda.py`; sección *¿Qué datos faltan y por qué?*"),
+    ("Funciones", "`limpiar_boya()` limpia las 5 boyas con el mismo código; `ajustar_lineal()` en `03` y en este sitio"),
+    ("Pivot y joins", "Formato largo con `melt` en `02`; unión boya → comuna con `merge` en `06`"),
+    ("Group by y nest", "Un modelo por boya y por estación (`03` y @fig-r2)"),
+    ("Diccionarios y validación", "`datos/diccionario_datos.csv`; `validar_boyas()` en `04`"),
+    ("Visualización", "Títulos que dicen el hallazgo; paletas Okabe-Ito y viridis, aptas para daltonismo"),
+    ("Quarto", "Este sitio: código plegable, cifras calculadas dentro del texto, pestañas y referencias cruzadas"),
+], columns=["Clase", "En este proyecto"])
+Markdown(curso.to_markdown(index=False))
+```
+
+Para reproducirlo:
+
+```bash
+python -m venv .venv
+.venv\Scripts\activate            # en Windows; en Mac o Linux: source .venv/bin/activate
+pip install -r requirements.txt
+python scripts/01-eda.py
+python scripts/02-limpieza-boyas.py
+python scripts/03-modelos-por-boya.py
+python scripts/04-diccionario-validacion.py
+python scripts/05-sernapesca.py   # opcional: necesita el Excel de Sernapesca (~200 MB, no está en GitHub)
+python scripts/06-cruce-boyas-mortalidad.py
+quarto render informe              # genera docs/index.html
+```
+
+::: {.callout-note}
+## Uso de IA
+
+Usé Claude (Anthropic) para buscar fuentes de datos, revisar el código y los errores.
+:::
+
+## Glosario {.unnumbered}
+
+Oxígeno disuelto (mg/L)
+: Cantidad de oxígeno mezclado en el agua, en miligramos por litro. Es el oxígeno que respiran los peces.
+
+Hipoxia
+: Agua con poco oxígeno. En este sitio uso 5 mg/L como umbral de alerta.
+
+Sonda superficial y sonda profunda
+: Los dos sensores de cada boya: uno cerca de la superficie y otro más abajo en la columna de agua.
+
+ACS (agrupación de concesiones de salmonicultura)
+: Grupo de centros de cultivo vecinos que se manejan de forma coordinada. Cada boya lleva el código de su ACS.
+
+Mortalidad ambiental
+: Peces muertos que Sernapesca atribuye a causas del ambiente (oxígeno, algas, temperatura), como porcentaje de los peces en cultivo.
+
+Fluorescencia
+: Luz que emite la clorofila de las algas. Más fluorescencia suele indicar más algas.
+
+R²
+: Qué parte de la variación de una variable explica otra, de 0 (nada) a 1 (todo).
+
+Correlación de Spearman (ρ)
+: Mide si dos variables suben o bajan juntas, de −1 a 1. No supone que la relación sea una línea recta.
+
+Valor p
+: Probabilidad de ver una relación así de fuerte solo por azar. Bajo 0,05 se considera poco probable que sea azar.
+
+Residuo
+: Diferencia entre lo medido y lo que predice un modelo.
+
+## Fuentes {.unnumbered}
+
+[^exportaciones]: Consejo del Salmón, *Reporte Anual de Exportaciones 2025*, citado en [Radio Agricultura (5 de febrero de 2026)](https://www.radioagricultura.cl/noticias/nacional/exportaciones-de-salmon-en-2025-confirman-escenario-de-estancamiento-productivo_20260205/).
+
+[^remen]: Remen, M., Oppedal, F., Imsland, A. K., Olsen, R. E. y Torgersen, T. (2013). Hypoxia tolerance thresholds for post-smolt Atlantic salmon: dependency of temperature and hypoxia acclimation. *Aquaculture*, 416–417, 41–47. <https://doi.org/10.1016/j.aquaculture.2013.08.024>
+
+[^sanluis]: Sernapesca, fiscalización de la contingencia del centro San Luis (ACS 1, Cochamó), mayo de 2022, en [Semanario Local](https://www.semanariolocal.cl/?p=6167).
+
+[^invermar]: [Diario Financiero (16 de febrero de 2026)](https://www.df.cl/regiones/los-lagos/empresas/invermar-activa-plan-de-contingencia-tras-perdida-de-283-toneladas-de). Invermar activa plan de contingencia tras pérdida de 283 toneladas de salmones por bajas de oxígeno en Chiloé.
+
+- **Datos de las boyas:** Instituto de Fomento Pesquero (IFOP), sistema de monitoreo de las ACS, [API pública](https://acs.ifop.cl/api/docs/public/). Descargados hasta septiembre de 2026.
+- **Datos de mortalidad y existencias:** Sernapesca, solicitud de acceso a la información AH010T0009768 (ORD. DN-05691/2026).
